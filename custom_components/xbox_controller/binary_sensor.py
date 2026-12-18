@@ -12,10 +12,10 @@ from homeassistant.const import CONF_ADDRESS
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import CONNECTION_BLUETOOTH, DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.event import async_call_later, async_track_time_interval
 from homeassistant.util import dt as dt_util
 
-from .const import CHECK_EVERY_S, DOMAIN, EVENT, NAME, OFF_AFTER_S
+from .const import CHECK_EVERY_S, DOMAIN, EVENT, NAME, OFF_AFTER_S, ON_FOR_S
 
 try:
     from homeassistant.components.bluetooth import MONOTONIC_TIME as _now
@@ -32,9 +32,12 @@ async def async_setup_entry(
 
 
 class PairingSensor(BinarySensorEntity):
-    """On from the first advertisement until OFF_AFTER_S after the last one.
+    """A pulse: on for ON_FOR_S at the start of a pairing session, then off.
 
-    Off is decided by polling the last advertisement's time rather than by
+    A session runs from the first advertisement until OFF_AFTER_S after the
+    last one (attribute `in_pairing_mode`); the sensor turns on again only for
+    a new session, so one long press of the pair button is one trigger.
+    The session end is decided by polling the last advertisement's time rather than by
     callbacks, because HA skips callbacks for advertisements whose data did not
     change (only RSSI), while it still updates the history time.
     Advertisements older than OFF_AFTER_S are ignored, so the history HA replays
@@ -53,6 +56,8 @@ class PairingSensor(BinarySensorEntity):
         self._rssi: int | None = None
         self._source: str | None = None
         self._last_seen = None
+        self._active = False  # in a pairing session
+        self._pulse_cancel = None
         self._attr_device_info = DeviceInfo(
             connections={(CONNECTION_BLUETOOTH, address)},
             identifiers={(DOMAIN, address)},
@@ -68,6 +73,7 @@ class PairingSensor(BinarySensorEntity):
             "rssi": self._rssi,
             "source": self._source,
             "last_seen": self._last_seen,
+            "in_pairing_mode": self._active,
         }
 
     async def async_added_to_hass(self) -> None:
@@ -97,25 +103,40 @@ class PairingSensor(BinarySensorEntity):
             return  # replayed history, not a live advertisement
         self._rssi, self._source = info.rssi, info.source
         self._last_seen = dt_util.utcnow().isoformat()
-        if not self._attr_is_on:
+        if not self._active:
+            self._active = True
             self._attr_is_on = True
+            self._pulse_cancel = async_call_later(
+                self.hass, ON_FOR_S, self._pulse_end
+            )
             _LOGGER.info("%s in pairing mode (rssi %s)", self._address, info.rssi)
             self.hass.bus.async_fire(
                 EVENT,
                 {"address": self._address, "rssi": info.rssi, "source": info.source},
             )
+            self.async_write_ha_state()  # once per session; _check keeps rssi fresh
+
+    async def async_will_remove_from_hass(self) -> None:
+        if self._pulse_cancel:
+            self._pulse_cancel()
+
+    @callback
+    def _pulse_end(self, _now_dt=None) -> None:
+        self._pulse_cancel = None
+        self._attr_is_on = False
         self.async_write_ha_state()
 
     @callback
     def _check(self, _now_dt=None) -> None:
-        if not self._attr_is_on:
+        if not self._active:
             return
         info = bluetooth.async_last_service_info(
             self.hass, self._address, connectable=False
         )
         if info is None or _now() - info.time > OFF_AFTER_S:
-            self._attr_is_on = False
+            self._active = False
             self.async_write_ha_state()
         elif info.rssi != self._rssi:
             self._rssi = info.rssi
+            self._last_seen = dt_util.utcnow().isoformat()
             self.async_write_ha_state()
