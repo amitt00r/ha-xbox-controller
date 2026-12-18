@@ -1,0 +1,121 @@
+"""Binary sensor: on while the controller advertises (= pairing mode)."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+import logging
+
+from homeassistant.components import bluetooth
+from homeassistant.components.binary_sensor import BinarySensorEntity
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import CONF_ADDRESS
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.device_registry import CONNECTION_BLUETOOTH, DeviceInfo
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.util import dt as dt_util
+
+from .const import CHECK_EVERY_S, DOMAIN, EVENT, NAME, OFF_AFTER_S
+
+try:
+    from homeassistant.components.bluetooth import MONOTONIC_TIME as _now
+except ImportError:  # older cores
+    from bluetooth_data_tools import monotonic_time_coarse as _now
+
+_LOGGER = logging.getLogger(__name__)
+
+
+async def async_setup_entry(
+    hass: HomeAssistant, entry: ConfigEntry, add: AddEntitiesCallback
+) -> None:
+    add([PairingSensor(entry.data[CONF_ADDRESS])])
+
+
+class PairingSensor(BinarySensorEntity):
+    """On from the first advertisement until OFF_AFTER_S after the last one.
+
+    Off is decided by polling the last advertisement's time rather than by
+    callbacks, because HA skips callbacks for advertisements whose data did not
+    change (only RSSI), while it still updates the history time.
+    Advertisements older than OFF_AFTER_S are ignored, so the history HA replays
+    when the callback is registered (e.g. at startup) never turns it on.
+    """
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "pairing"
+    _attr_icon = "mdi:microsoft-xbox-controller"
+    _attr_should_poll = False
+
+    def __init__(self, address: str) -> None:
+        self._address = address
+        self._attr_unique_id = f"{address}_pairing"
+        self._attr_is_on = False
+        self._rssi: int | None = None
+        self._source: str | None = None
+        self._last_seen = None
+        self._attr_device_info = DeviceInfo(
+            connections={(CONNECTION_BLUETOOTH, address)},
+            identifiers={(DOMAIN, address)},
+            name=NAME,
+            manufacturer="Microsoft",
+            model="Xbox Wireless Controller",
+        )
+
+    @property
+    def extra_state_attributes(self):
+        return {
+            "address": self._address,
+            "rssi": self._rssi,
+            "source": self._source,
+            "last_seen": self._last_seen,
+        }
+
+    async def async_added_to_hass(self) -> None:
+        self.async_on_remove(
+            bluetooth.async_register_callback(
+                self.hass,
+                self._on_advertisement,
+                bluetooth.BluetoothCallbackMatcher(
+                    address=self._address, connectable=False
+                ),
+                bluetooth.BluetoothScanningMode.ACTIVE,
+            )
+        )
+        self.async_on_remove(
+            async_track_time_interval(
+                self.hass, self._check, timedelta(seconds=CHECK_EVERY_S)
+            )
+        )
+
+    @callback
+    def _on_advertisement(
+        self,
+        info: bluetooth.BluetoothServiceInfoBleak,
+        change: bluetooth.BluetoothChange,
+    ) -> None:
+        if _now() - info.time > OFF_AFTER_S:
+            return  # replayed history, not a live advertisement
+        self._rssi, self._source = info.rssi, info.source
+        self._last_seen = dt_util.utcnow().isoformat()
+        if not self._attr_is_on:
+            self._attr_is_on = True
+            _LOGGER.info("%s in pairing mode (rssi %s)", self._address, info.rssi)
+            self.hass.bus.async_fire(
+                EVENT,
+                {"address": self._address, "rssi": info.rssi, "source": info.source},
+            )
+        self.async_write_ha_state()
+
+    @callback
+    def _check(self, _now_dt=None) -> None:
+        if not self._attr_is_on:
+            return
+        info = bluetooth.async_last_service_info(
+            self.hass, self._address, connectable=False
+        )
+        if info is None or _now() - info.time > OFF_AFTER_S:
+            self._attr_is_on = False
+            self.async_write_ha_state()
+        elif info.rssi != self._rssi:
+            self._rssi = info.rssi
+            self.async_write_ha_state()
