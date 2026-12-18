@@ -10,5 +10,8 @@ Why pairing mode: the controller advertises openly only then. At a normal
 power-on it calls its paired host with directed advertising, which other
 receivers do not report.
 
+One press is one trigger: a session lasts until 5 minutes without an advertisement,
+because after one press the controller keeps advertising for minutes, with gaps.
+
 Needs a Bluetooth adapter or proxy in Home Assistant. Controllers are discovered
 automatically; the sensor matches one controller by its address.
