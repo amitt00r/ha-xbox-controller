@@ -1,0 +1,19 @@
+{
+  "config": {
+    "flow_title": "Xbox controller {address}",
+    "step": {
+      "confirm": {
+        "description": "Add the Xbox controller {address}? Its sensor turns on while the controller is in pairing mode."
+      },
+      "user": {
+        "description": "Put the controller in pairing mode (hold the pair button until the logo flashes fast); a controller Home Assistant can hear is filled in.",
+        "data": { "address": "Bluetooth address" }
+      }
+    },
+    "error": { "invalid_address": "Not a Bluetooth address (AA:BB:CC:DD:EE:FF)." },
+    "abort": { "already_configured": "This controller is already added." }
+  },
+  "entity": {
+    "binary_sensor": { "pairing": { "name": "Pairing mode" } }
+  }
+}
