@@ -1,7 +1,8 @@
 # Xbox Controller Pairing
 
-A Home Assistant integration with one binary sensor, **Pairing mode**, that is on
-while an Xbox Wireless Controller is in Bluetooth pairing mode, and an
+A Home Assistant integration with one binary sensor, **Pairing mode**, that pulses
+on for 2 seconds when an Xbox Wireless Controller enters Bluetooth pairing mode
+(attribute `in_pairing_mode` stays true for the whole session), and an
 `xbox_controller_pairing` event when it starts. Use it as a trigger: press the
 controller's pair button to start a gaming setup.
 
