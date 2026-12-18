@@ -15,7 +15,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.event import async_call_later, async_track_time_interval
 from homeassistant.util import dt as dt_util
 
-from .const import CHECK_EVERY_S, DOMAIN, EVENT, NAME, OFF_AFTER_S, ON_FOR_S
+from .const import CHECK_EVERY_S, DOMAIN, EVENT, FRESH_S, NAME, OFF_AFTER_S, ON_FOR_S
 
 try:
     from homeassistant.components.bluetooth import MONOTONIC_TIME as _now
@@ -40,7 +40,7 @@ class PairingSensor(BinarySensorEntity):
     The session end is decided by polling the last advertisement's time rather than by
     callbacks, because HA skips callbacks for advertisements whose data did not
     change (only RSSI), while it still updates the history time.
-    Advertisements older than OFF_AFTER_S are ignored, so the history HA replays
+    Advertisements older than FRESH_S are ignored, so the history HA replays
     when the callback is registered (e.g. at startup) never turns it on.
     """
 
@@ -99,7 +99,7 @@ class PairingSensor(BinarySensorEntity):
         info: bluetooth.BluetoothServiceInfoBleak,
         change: bluetooth.BluetoothChange,
     ) -> None:
-        if _now() - info.time > OFF_AFTER_S:
+        if _now() - info.time > FRESH_S:
             return  # replayed history, not a live advertisement
         self._rssi, self._source = info.rssi, info.source
         self._last_seen = dt_util.utcnow().isoformat()
